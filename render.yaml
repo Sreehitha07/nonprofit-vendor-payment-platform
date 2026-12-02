@@ -5,7 +5,6 @@ services:
     plan: free
     rootDir: backend
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /health
 
     envVars:
       - key: DATABASE_URL
