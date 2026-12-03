@@ -189,6 +189,25 @@ def retrieve_policy_chunks(
     if not query_text:
         return []
 
+    # Avoid loading the embedding model when this nonprofit
+    # has no indexed policy chunks yet.
+    existing_chunk_id = db.scalar(
+        select(PolicyChunk.id)
+        .join(
+            PolicyDocument,
+            PolicyDocument.id
+            == PolicyChunk.policy_document_id,
+        )
+        .where(
+            PolicyDocument.nonprofit_id
+            == nonprofit_id
+        )
+        .limit(1)
+    )
+
+    if existing_chunk_id is None:
+        return []
+
     query_embedding = (
         generate_embeddings(
             [query_text]
