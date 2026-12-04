@@ -1,7 +1,7 @@
 import pytest
 
-import app.routes.documents as documents_route
-
+from app.routes import documents as documents_route
+from app.services import storage as storage_service
 
 @pytest.fixture(autouse=True)
 def temporary_upload_directory(
@@ -9,8 +9,8 @@ def temporary_upload_directory(
     monkeypatch,
 ):
     monkeypatch.setattr(
-        documents_route,
-        "UPLOAD_DIR",
+        storage_service,
+        "LOCAL_STORAGE_DIR",
         tmp_path,
     )
 
@@ -107,9 +107,11 @@ def test_upload_document(
     assert data["file_size"] > 0
     assert data["verification_status"] == "pending"
 
-    stored_files = list(
-        temporary_upload_directory.iterdir()
-    )
+    stored_files = [
+        path
+        for path in temporary_upload_directory.rglob("*")
+        if path.is_file()
+        ]
 
     assert len(stored_files) == 1
 
@@ -380,11 +382,13 @@ def test_delete_document_removes_record_and_file(
 
     assert delete_response.status_code == 204
 
-    assert len(
-        list(
-            temporary_upload_directory.iterdir()
-        )
-    ) == 0
+    remaining_files = [
+        path
+        for path in temporary_upload_directory.rglob("*")
+        if path.is_file()
+    ]
+
+    assert remaining_files == []
 
     response = client.get(
         f"/api/documents/{document_id}/download",

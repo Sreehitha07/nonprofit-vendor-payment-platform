@@ -1,5 +1,6 @@
 import io
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -8,15 +9,8 @@ import pytesseract
 from PIL import Image
 
 from app.models.document import Document
-from app.schemas.invoice_extraction import (
-    ExtractedInvoice,
-)
-
-
-UPLOAD_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "uploads"
-)
+from app.schemas.invoice_extraction import ExtractedInvoice
+from app.services.storage import download_file_bytes
 
 
 def _extract_pdf_text(
@@ -60,10 +54,8 @@ def _extract_pdf_text(
             )
         )
 
-        ocr_text = (
-            pytesseract.image_to_string(
-                image
-            )
+        ocr_text = pytesseract.image_to_string(
+            image
         )
 
         if ocr_text.strip():
@@ -84,10 +76,8 @@ def _extract_image_text(
 ) -> tuple[str, str]:
     image = Image.open(path)
 
-    text = (
-        pytesseract.image_to_string(
-            image
-        )
+    text = pytesseract.image_to_string(
+        image
     )
 
     return (
@@ -335,14 +325,19 @@ def _extract_vendor_name(
 def extract_invoice_document(
     document: Document,
 ) -> ExtractedInvoice:
-    stored_path = (
-        UPLOAD_DIR
-        / document.stored_filename
-    )
+    try:
+        file_bytes = download_file_bytes(
+            document.stored_filename
+        )
 
-    if not stored_path.is_file():
+    except FileNotFoundError as exc:
         raise FileNotFoundError(
             "Stored document file was not found"
+        ) from exc
+
+    if not file_bytes:
+        raise RuntimeError(
+            "Stored document file is empty"
         )
 
     content_type = (
@@ -350,42 +345,47 @@ def extract_invoice_document(
         or ""
     ).lower()
 
-    suffix = (
-        stored_path.suffix.lower()
-    )
+    suffix = Path(
+        document.stored_filename
+    ).suffix.lower()
 
-    if (
-        content_type
-        == "application/pdf"
-        or suffix == ".pdf"
-    ):
-        text, method = (
-            _extract_pdf_text(
-                stored_path
+    with tempfile.NamedTemporaryFile(
+        suffix=suffix,
+    ) as temp_file:
+        temp_file.write(
+            file_bytes
+        )
+        temp_file.flush()
+
+        temp_path = Path(
+            temp_file.name
+        )
+
+        if (
+            content_type == "application/pdf"
+            or suffix == ".pdf"
+        ):
+            text, method = _extract_pdf_text(
+                temp_path
             )
-        )
 
-    elif (
-        content_type.startswith(
-            "image/"
-        )
-        or suffix
-        in {
-            ".png",
-            ".jpg",
-            ".jpeg",
-        }
-    ):
-        text, method = (
-            _extract_image_text(
-                stored_path
+        elif (
+            content_type.startswith("image/")
+            or suffix
+            in {
+                ".png",
+                ".jpg",
+                ".jpeg",
+            }
+        ):
+            text, method = _extract_image_text(
+                temp_path
             )
-        )
 
-    else:
-        raise RuntimeError(
-            "Unsupported document type"
-        )
+        else:
+            raise RuntimeError(
+                "Unsupported document type"
+            )
 
     if not text:
         raise RuntimeError(
@@ -393,71 +393,44 @@ def extract_invoice_document(
             "from the document"
         )
 
-    invoice_number = (
-        _extract_invoice_number(
-            text
-        )
+    invoice_number = _extract_invoice_number(
+        text
     )
 
-    invoice_date = (
-        _extract_invoice_date(
-            text
-        )
+    invoice_date = _extract_invoice_date(
+        text
     )
 
-    due_date = (
-        _extract_due_date(
-            text
-        )
+    due_date = _extract_due_date(
+        text
     )
 
-    currency = (
-        _extract_currency(
-            text
-        )
+    currency = _extract_currency(
+        text
     )
 
-    total_amount = (
-        _extract_total(
-            text
-        )
+    total_amount = _extract_total(
+        text
     )
 
-    vendor_name = (
-        _extract_vendor_name(
-            text
-        )
+    vendor_name = _extract_vendor_name(
+        text
     )
 
     return ExtractedInvoice(
         vendor_name=vendor_name,
-
-        invoice_number=
-            invoice_number,
-
-        invoice_date=
-            invoice_date,
-
-        due_date=
-            due_date,
-
-        currency=
-            currency,
-
-        total_amount=
-            total_amount,
+        invoice_number=invoice_number,
+        invoice_date=invoice_date,
+        due_date=due_date,
+        currency=currency,
+        total_amount=total_amount,
 
         # We'll improve local line-item
         # extraction after basic fields
         # are verified.
         line_items=[],
 
-        document_type_guess=
-            "invoice",
-
-        extraction_method=
-            method,
-
-        raw_text=
-            text[:10000],
+        document_type_guess="invoice",
+        extraction_method=method,
+        raw_text=text[:10000],
     )

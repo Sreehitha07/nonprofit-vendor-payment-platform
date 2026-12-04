@@ -10,7 +10,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,20 +24,14 @@ from app.models.document import Document
 from app.models.invoice import Invoice
 from app.models.user import User
 from app.schemas.document import DocumentResponse
+from app.services.storage import (
+    delete_file,
+    download_file_bytes,
+    upload_file_bytes,
+)
 
 
 router = APIRouter(tags=["Documents"])
-
-
-UPLOAD_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "uploads"
-)
-
-UPLOAD_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
 
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -136,55 +130,58 @@ async def upload_document(
     if file.content_type not in ALLOWED_FILES[extension]:
         raise HTTPException(
             status_code=415,
-            detail="File extension and content type do not match",
+            detail=(
+                "File extension and content type "
+                "do not match"
+            ),
         )
-
-    stored_filename = (
-        f"{uuid4().hex}{extension}"
-    )
-
-    stored_path = (
-        UPLOAD_DIR / stored_filename
-    )
-
-    file_size = 0
 
     try:
-        with stored_path.open("wb") as buffer:
-            while chunk := await file.read(
-                1024 * 1024
-            ):
-                file_size += len(chunk)
-
-                if file_size > MAX_FILE_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=(
-                            "File is too large. "
-                            "Maximum size is 10 MB"
-                        ),
-                    )
-
-                buffer.write(chunk)
-
-    except Exception:
-        stored_path.unlink(
-            missing_ok=True
+        file_bytes = await file.read(
+            MAX_FILE_SIZE + 1
         )
-        raise
-
     finally:
         await file.close()
 
-    if file_size == 0:
-        stored_path.unlink(
-            missing_ok=True
-        )
+    file_size = len(
+        file_bytes
+    )
 
+    if file_size == 0:
         raise HTTPException(
             status_code=400,
             detail="Uploaded file is empty",
         )
+
+    if file_size > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "File is too large. "
+                "Maximum size is 10 MB"
+            ),
+        )
+
+    stored_filename = (
+        f"invoices/{invoice_id}/"
+        f"{uuid4().hex}{extension}"
+    )
+
+    try:
+        upload_file_bytes(
+            object_path=stored_filename,
+            data=file_bytes,
+            content_type=file.content_type,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Unable to store document. "
+                "Please try again."
+            ),
+        ) from exc
 
     document = Document(
         invoice_id=invoice_id,
@@ -205,9 +202,12 @@ async def upload_document(
     except Exception:
         db.rollback()
 
-        stored_path.unlink(
-            missing_ok=True
-        )
+        try:
+            delete_file(
+                stored_filename
+            )
+        except Exception:
+            pass
 
         raise
 
@@ -264,27 +264,42 @@ def download_document(
             detail="Document not found",
         )
 
-    invoice = get_authorized_invoice(
+    get_authorized_invoice(
         document.invoice_id,
         current_user,
         db,
     )
 
-    stored_path = (
-        UPLOAD_DIR
-        / document.stored_filename
-    )
-
-    if not stored_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Stored document file not found",
+    try:
+        file_bytes = download_file_bytes(
+            document.stored_filename
         )
 
-    return FileResponse(
-        path=stored_path,
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Stored document file not found"
+            ),
+        ) from exc
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Unable to retrieve stored document"
+            ),
+        ) from exc
+
+    return Response(
+        content=file_bytes,
         media_type=document.content_type,
-        filename=document.original_filename,
+        headers={
+            "Content-Disposition": (
+                "attachment; "
+                f'filename="{document.original_filename}"'
+            )
+        },
     )
 
 
@@ -321,14 +336,19 @@ def delete_document(
         db,
     )
 
-    stored_path = (
-        UPLOAD_DIR
-        / document.stored_filename
+    stored_filename = (
+        document.stored_filename
     )
 
     db.delete(document)
     db.commit()
 
-    stored_path.unlink(
-        missing_ok=True
-    )
+    try:
+        delete_file(
+            stored_filename
+        )
+    except Exception:
+        # Metadata deletion should still succeed
+        # for stale records whose physical file
+        # has already disappeared.
+        pass

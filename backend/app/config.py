@@ -12,6 +12,10 @@ class Settings(BaseSettings):
         "http://localhost:5173,"
         "http://127.0.0.1:5173"
     )
+    
+    supabase_url: str | None = None
+    supabase_secret_key: str | None = None
+    supabase_bucket: str = "nonprofit-documents"
 
     openai_api_key: str | None = None
     openai_model: str = "gpt-5.5"
