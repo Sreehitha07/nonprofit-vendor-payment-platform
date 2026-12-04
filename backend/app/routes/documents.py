@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,7 +31,7 @@ from app.services.storage import (
     upload_file_bytes,
 )
 
-
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Documents"])
 
 
@@ -175,6 +176,11 @@ async def upload_document(
         )
 
     except Exception as exc:
+        logger.exception(
+            "Document storage upload failed: %s",
+            exc,
+        )
+
         raise HTTPException(
             status_code=503,
             detail=(
