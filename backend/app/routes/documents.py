@@ -184,8 +184,9 @@ async def upload_document(
         raise HTTPException(
             status_code=503,
             detail=(
-                f"Unable to store document: {exc}"
-            ),
+                "Unable to store document. "
+                "Please try again."
+                ),
         ) from exc
 
     document = Document(
