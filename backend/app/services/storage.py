@@ -46,9 +46,6 @@ def _storage_headers(
 ) -> dict[str, str]:
     headers = {
         "apikey": settings.supabase_secret_key,
-        "Authorization": (
-            f"Bearer {settings.supabase_secret_key}"
-        ),
     }
 
     if content_type:
