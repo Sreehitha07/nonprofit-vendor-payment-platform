@@ -47,4 +47,3 @@ sentence-transformers==6.3.0
 langgraph==1.2.24
 pillow==13.0.0
 pymupdf==2.1
-supabase==2.34.1
